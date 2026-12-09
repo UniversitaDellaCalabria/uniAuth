@@ -86,6 +86,10 @@ SAML_IDP_USER_AGREEMENT_VALID_FOR = 24 * 365
 SAML_AUTHN_SIGN_ALG and SAML_AUTHN_DIGEST_ALG
     Global behaviour, which algorithms should be used for SAML signature and digest.
 
+SAML_IDP_DISABLED_ALGS
+    List of algorithm URIs not to be advertised in the IdP metadata (``alg:DigestMethod`` and ``alg:SigningMethod``).
+    Defaults to the weak ones (md5, ripemd160, sha1 based), see ``SAML_IDP_DISABLED_ALGS_DEFAULT`` in ``views.py``.
+
 SAML_FORCE_ENCRYPTED_ASSERTION = False
     It will only release encryoted assertion, default = False. SP without encryption key will not works with this configuration.
 

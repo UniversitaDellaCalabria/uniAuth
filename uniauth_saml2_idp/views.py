@@ -1010,6 +1010,35 @@ class LogoutProcessView(IdPHandlerViewMixin, View):
     #  return multifactor_class.as_view()(request)
 
 
+#  weak algorithms not to be advertised in metadata (alg:DigestMethod and
+#  alg:SigningMethod), see Kantara SAML V2.0 Implementation Profile
+#  for Federation Interoperability. Overridable in settings.
+SAML_IDP_DISABLED_ALGS_DEFAULT = [
+    'http://www.w3.org/2001/04/xmldsig-more#md5',
+    'http://www.w3.org/2001/04/xmlenc#ripemd160',
+    'http://www.w3.org/2000/09/xmldsig#sha1',
+    'http://www.w3.org/2000/09/xmldsig#dsa-sha1',
+    'http://www.w3.org/2001/04/xmldsig-more#ecdsa-sha1',
+    'http://www.w3.org/2001/04/xmldsig-more#rsa-md5',
+    'http://www.w3.org/2001/04/xmldsig-more#rsa-ripemd160',
+    'http://www.w3.org/2000/09/xmldsig#rsa-sha1',
+]
+
+
+def _remove_disabled_algs(entity_desc):
+    """ removes disabled algorithms from metadata extensions
+    """
+    if not entity_desc.extensions:
+        return
+    disabled = getattr(settings, 'SAML_IDP_DISABLED_ALGS',
+                       SAML_IDP_DISABLED_ALGS_DEFAULT)
+    entity_desc.extensions.extension_elements = [
+        ext for ext in entity_desc.extensions.extension_elements
+        if not (ext.tag in ('DigestMethod', 'SigningMethod') and
+                ext.attributes.get('Algorithm') in disabled)
+    ]
+
+
 def metadata(request):
     """ Returns an XML with the SAML 2.0 metadata for this Idp.
         The metadata is constructed on-the-fly based on the
@@ -1018,6 +1047,7 @@ def metadata(request):
     conf = IdPConfig()
     conf.load(copy.deepcopy(settings.SAML_IDP_CONFIG))
     metadata = entity_descriptor(conf)
+    _remove_disabled_algs(metadata)
 
     # removed ...
     # metadata.extensions = None

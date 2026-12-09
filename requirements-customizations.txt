@@ -1,5 +1,3 @@
-git+https://github.com/peppelinux/pysaml2.git@pplnx-7.0.1
-
 #Bootstrap Italia + Unical template
 git+https://github.com/italia/design-django-theme.git
 git+https://github.com/UniversitaDellaCalabria/django-unical-agid-template.git

@@ -53,14 +53,14 @@ class LdapAcademiaAuthBackend(ModelBackend):
         try:
             user = get_user_model().objects.get(username=username)
             # update attrs:
-            user.email = lu.mail[0]
+            user.email = (getattr(lu, "mail", []) or [None])[0]
             user.first_name = lu.cn
             user.last_name = lu.sn
             user.origin = 'ldap_peoples'
             user.save()
         except Exception:
             user = get_user_model().objects.create(username=username,
-                                                   email=lu.mail[0],
+                                                   email=(getattr(lu, "mail", []) or [None])[0],
                                                    first_name=lu.cn,
                                                    last_name=lu.sn,
                                                    origin='ldap_peoples')

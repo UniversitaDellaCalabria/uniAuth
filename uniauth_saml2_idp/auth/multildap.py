@@ -59,17 +59,17 @@ class LdapUnicalMultiAcademiaAuthBackend(ModelBackend):
         user = get_user_model().objects.filter(username=username).first()
         if user:
             # update attrs:
-            user.email = lu_obj.mail[0]
-            user.first_name = lu_obj.givenName[0]
-            user.last_name = lu_obj.sn[0]
+            user.email = (getattr(lu_obj, "mail", []) or [None])[0]
+            user.first_name = (getattr(lu_obj, "givenName", []) or [None])[0]
+            user.last_name = (getattr(lu_obj, "sn", []) or [None])[0]
             user.origin = lc.__repr__()
             user.save()
         else:
             logger.info("--- Creating user: {}".format(username))
             user = get_user_model().objects.create(username=username,
-                                                   email=lu_obj.mail[0],
-                                                   first_name=lu_obj.givenName[0],
-                                                   last_name=lu_obj.sn[0],
+                                                   email=(getattr(lu_obj, "mail", []) or [None])[0],
+                                                   first_name=(getattr(lu_obj, "givenName", []) or [None])[0],
+                                                   last_name=(getattr(lu_obj, "sn", []) or [None])[0],
                                                    origin=lc.__repr__())
 
         # avoids another LDAP query in Attributes processors

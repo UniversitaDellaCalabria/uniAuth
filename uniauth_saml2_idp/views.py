@@ -60,6 +60,36 @@ from . utils import (repr_saml,
 logger = logging.getLogger(__name__)
 
 
+def release_saml_response(request):
+    """ Single gate for releasing the prepared SAML Response stored in
+        saml_session. Returns the html response only if every required
+        step (multifactor, then user agreement) has been completed,
+        otherwise None.
+        The response is removed from the session, so that it can be
+        released only once.
+    """
+    saml_session = request.saml_session
+    if saml_session.get('mfa_required') and \
+       not saml_session.get('mfa_completed'):
+        logger.warning('SAML Response release denied for {}: '
+                       'multifactor not completed'.format(request.user))
+        return None
+    if saml_session.get('agreement_required') and \
+       not saml_session.get('agreement_given'):
+        logger.warning('SAML Response release denied for {}: '
+                       'user agreement not given'.format(request.user))
+        return None
+    return saml_session.pop('response', None)
+
+
+def _saml_response_not_releasable(request):
+    return render(request, 'error.html',
+                  {'exception_type': _("You cannot access to this service"),
+                   'exception_msg': _('Please renew your SAML Request'),
+                   'extra_message': _not_valid_saml_msg},
+                  status=403)
+
+
 class SsoEntryView(View):
     """ Entrypoint view for SSO. Build the saml session and redirects
         the requester to the login_process view.
@@ -608,19 +638,32 @@ class IdPHandlerViewMixin(ErrorHandler):
         else:
             already_agreed = False
 
+        # Steps required before releasing the SAML Response.
+        # Reset at every new response, so that the completion of a step
+        # can't be carried over from a previous transaction.
+        mfa_required = bool(self.processor.enable_multifactor(request.user))
+        agreement_required = bool(user_agreement_enabled_for_sp and not already_agreed)
+        request.saml_session['mfa_required'] = mfa_required
+        request.saml_session['mfa_completed'] = False
+        request.saml_session['agreement_required'] = agreement_required
+        request.saml_session['agreement_given'] = False
+
         # Multifactor goes before user agreement because might result in user not being authenticated
-        if self.processor.enable_multifactor(request.user):
+        if mfa_required:
             logger.debug("Redirecting to process_multi_factor")
             return HttpResponseRedirect(reverse('uniauth_saml2_idp:saml_multi_factor'))
 
         # If we are here, there's no multifactor. Check whether to show user agreement
-        if user_agreement_enabled_for_sp and not already_agreed:
+        if agreement_required:
             logger.debug("Redirecting to process_user_agreement")
             return HttpResponseRedirect(reverse('uniauth_saml2_idp:saml_user_agreement'))
 
         # No multifactor or user agreement
         logger.debug("Performing SAML redirect")
-        return HttpResponse(html_response)
+        saml_response_data = release_saml_response(request)
+        if saml_response_data is None:  # pragma: no cover
+            return _saml_response_not_releasable(request)
+        return HttpResponse(saml_response_data)
 
 
 @method_decorator(require_saml_request, name='dispatch')
@@ -819,7 +862,24 @@ class UserAgreementScreen(ErrorHandler, LoginRequiredMixin, View):
     """This view shows the user an overview of the data being sent to the SP.
     """
 
+    def _is_step_allowed(self, request):
+        """ the agreement step is reachable only if it's pending and
+            the multifactor step, if required, has been completed
+        """
+        saml_session = request.saml_session
+        if not saml_session.get('response'):
+            return False
+        if saml_session.get('mfa_required') and \
+           not saml_session.get('mfa_completed'):
+            logger.warning('User agreement denied for {}: '
+                           'multifactor not completed'.format(request.user))
+            return False
+        return True
+
     def get(self, request, *args, **kwargs):
+        if not self._is_step_allowed(request):
+            return _saml_response_not_releasable(request)
+
         template = 'user_agreement.html'
         context = dict()
         try:
@@ -846,6 +906,9 @@ class UserAgreementScreen(ErrorHandler, LoginRequiredMixin, View):
         return HttpResponse(html_response)
 
     def post(self, request, *args, **kwargs):
+        if not self._is_step_allowed(request):
+            return _saml_response_not_releasable(request)
+
         form = AgreementForm(request.POST)
         if not form.is_valid():
             return render(request, 'error.html',
@@ -870,7 +933,10 @@ class UserAgreementScreen(ErrorHandler, LoginRequiredMixin, View):
             )
             record.save()
 
-        saml_response_data = request.saml_session.get('response')
+        request.saml_session['agreement_given'] = True
+        saml_response_data = release_saml_response(request)
+        if saml_response_data is None:
+            return _saml_response_not_releasable(request)
         if request.saml_session.get('forget_login'):
             logout(request)
         return HttpResponse(saml_response_data)
@@ -890,20 +956,30 @@ class ProcessMultiFactorView(LoginRequiredMixin, View):
             user (via request.user or elsewise).
             It must return True for authentication
             to be considered a success.
+            Fails closed by default: override it.
         """
-        return True
+        return False
 
-    def get(self, request, *args, **kwargs):  # pragma: no cover
+    def get(self, request, *args, **kwargs):
+        if not request.saml_session.get('mfa_required') or \
+           not request.saml_session.get('response'):
+            return _saml_response_not_releasable(request)
+
         if self.multifactor_is_valid(request):
             logger.debug('MultiFactor succeeded for %s' % request.user)
+            request.saml_session['mfa_completed'] = True
 
             # Check if user agreement redirect needed
-            if request.saml_session.get('sp_display_info'):
-                # Arbitrary value that's only set if user agreement needed.
+            if request.saml_session.get('agreement_required'):
                 return HttpResponseRedirect(reverse('uniauth_saml2_idp:saml_user_agreement'))
-            return HttpResponse(request.saml_session['response'])
+
+            saml_response_data = release_saml_response(request)
+            if saml_response_data is None:  # pragma: no cover
+                return _saml_response_not_releasable(request)
+            return HttpResponse(saml_response_data)
         logger.debug(
             _("MultiFactor failed; %s will not be able to log in") % request.user)
+        request.saml_session.pop('response', None)
         logout(request)
         raise PermissionDenied(_("MultiFactor authentication factor failed"))
 

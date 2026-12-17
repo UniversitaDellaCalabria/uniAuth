@@ -76,8 +76,16 @@ class UnicalAttributeGenerator:
         )
 
         if matricola_studente:
+            # ESI is released together with the existing codes, not instead of them
             schacPersonalUniqueCodeESI = cls.schacPersonalUniqueCodeESI(matricola_studente=matricola_studente)
             cattr['schacPersonalUniqueCode'] = schacPersonalUniqueCodeESI
+            codes = attributes.get('schacPersonalUniqueCode') or []
+            codes = [codes] if isinstance(codes, str) else list(codes)
+            if schacPersonalUniqueCodeESI not in codes:
+                codes.append(schacPersonalUniqueCodeESI)
+            cattr['schacPersonalUniqueCode'] = codes
+            #schacPersonalUniqueCodeESI = cls.schacPersonalUniqueCodeESI(matricola_studente=matricola_studente)
+            #cattr['schacPersonalUniqueCode'] = schacPersonalUniqueCodeESI
             
         for k, v in cattr.items():
             if v and k in sp_mapping:
